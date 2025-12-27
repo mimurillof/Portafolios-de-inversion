@@ -1,0 +1,283 @@
+
+
+-----
+
+# Guía Técnica: Implementación de Teoría de Portafolios en Python
+
+**Autor:** Miguel Ángel Murillo Frías
+**Contexto:** Análisis Cuantitativo de Inversiones
+**Objetivo:** Replicar y escalar la metodología de cálculo de riesgo/retorno de un entorno de hoja de cálculo a un entorno de programación científica.
+
+-----
+
+## 1\. Preparación del Entorno (Librerías)
+
+Para esta "misión", requeriremos el stack estándar de Ciencia de Datos en Python.
+
+  * **Pandas:** Para la manipulación de series de tiempo financieras (DataFrames).
+  * **Numpy:** Para operaciones vectoriales y algebraicas.
+  * **Matplotlib/Seaborn:** Para la visualización de datos.
+  * **Yfinance (Opcional):** Dado que el ejercicio menciona una plantilla de Excel pero luego cambia un activo (BABA por TSLA en el punto 6), recomiendo usar `yfinance` para descargar datos frescos y consistentes de los activos requeridos para el portafolio final (NFLX, TSLA, BRK-B).
+
+<!-- end list -->
+
+```python
+import pandas as pd
+import numpy as np
+import matplotlib.pyplot as plt
+import seaborn as sns
+import yfinance as yf  # Para descargar datos si no usamos el Excel
+
+# Configuración estética para gráficos
+sns.set(style='whitegrid')
+plt.rcParams['figure.figsize'] = (10, 6)
+```
+
+-----
+
+## 2\. Adquisición y Limpieza de Datos (Punto 1)
+
+Si usas el archivo Excel, usarías `pd.read_excel`. Sin embargo, para garantizar la integridad del ejercicio con los activos solicitados en el punto 6 (NFLX, TSLA, BRK-B), usaremos una descarga directa.
+
+```python
+# Definimos los tickers del portafolio final
+tickers = ['NFLX', 'TSLA', 'BRK-B']
+
+# Descargamos datos históricos (ajustamos las fechas según el ejercicio original o tomamos el último año)
+# Usamos 'Adj Close' para capturar dividendos y splits (Buenas prácticas)
+data = yf.download(tickers, start='2023-01-01', end='2024-01-01')['Adj Close']
+
+# Verificación de integridad
+print(data.head())
+```
+
+-----
+
+## 3\. Cálculo de Retornos Aritméticos (Punto 2)
+
+La fórmula solicitada es:
+$$R_t = \frac{P_t}{P_{t-1}} - 1$$
+
+En el ecosistema Pandas, esta operación está vectorizada mediante el método `.pct_change()`.
+
+```python
+# Cálculo de retornos diarios
+daily_returns = data.pct_change().dropna() # dropna elimina la primera fila que será NaN
+
+print("Retornos Diarios (Primeras 5 filas):")
+print(daily_returns.head())
+```
+
+-----
+
+## 4\. Métricas Estadísticas: Valor Esperado y Riesgo (Puntos 3 y 4)
+
+Aquí contrastaremos las métricas diarias con las anualizadas.
+
+**Conceptos Clave:**
+
+  * **Retorno Esperado Diario:** Media aritmética ($\mu$).
+  * **Riesgo Diario:** Desviación estándar muestral ($s$ o $\sigma$).
+
+**Fórmulas de Anualización (Según solicitud):**
+
+  * Retorno: $(1 + R_{diario})^{252} - 1$ (Interés compuesto geométrico).
+  * Riesgo: $\sigma_{diario} \times \sqrt{252}$ (Regla de la raíz cuadrada del tiempo).
+
+<!-- end list -->
+
+```python
+# --- Punto 3: Métricas Diarias ---
+expected_return_daily = daily_returns.mean()
+risk_daily = daily_returns.std()
+
+# --- Punto 4: Métricas Anuales ---
+# Aplicamos la fórmula de composición geométrica solicitada
+expected_return_annual = (1 + expected_return_daily)**252 - 1
+
+# Aplicamos la proyección de volatilidad
+risk_annual = risk_daily * np.sqrt(252)
+
+# Creación de un DataFrame resumen para visualización
+summary_stats = pd.DataFrame({
+    'Retorno Diario': expected_return_daily,
+    'Riesgo Diario': risk_daily,
+    'Retorno Anual': expected_return_annual,
+    'Riesgo Anual': risk_annual
+})
+
+print(summary_stats)
+```
+
+-----
+
+## 5\. Visualización Riesgo-Retorno (Punto 5)
+
+Generaremos el mapa cartesiano de los activos.
+
+```python
+plt.figure(figsize=(10, 6))
+
+# Scatter plot
+# Eje X: Riesgo Anual, Eje Y: Retorno Anual
+x = summary_stats['Riesgo Anual']
+y = summary_stats['Retorno Anual']
+
+plt.scatter(x, y, s=100, c='blue', alpha=0.5)
+
+# Etiquetas para cada punto
+for i, txt in enumerate(summary_stats.index):
+    plt.annotate(txt, (x[i], y[i]), xytext=(10,10), textcoords='offset points')
+
+plt.title('Relación Riesgo - Retorno (Anualizado)', fontsize=14)
+plt.xlabel('Riesgo (Volatilidad Anual)', fontsize=12)
+plt.ylabel('Retorno Esperado Anual', fontsize=12)
+plt.grid(True)
+
+#  -> Aquí se generaría el gráfico
+plt.show()
+```
+
+-----
+
+## 6\. Conformación del Portafolio y Pesos ($w_i$) (Punto 6)
+
+El ejercicio pide un portafolio específico:
+
+  * 2 acciones de NFLX
+  * 2 acciones de TSLA
+  * 3 acciones de BRK-B
+
+Debemos calcular el peso relativo ($w_i$) basado en el precio de mercado más reciente.
+
+```python
+# 1. Obtener los precios más recientes (última fila del dataframe)
+# Aseguramos el orden de las columnas para que coincida con nuestro array de cantidades
+prices_latest = data.iloc[-1][['NFLX', 'TSLA', 'BRK-B']]
+
+# 2. Definir cantidades físicas
+shares = np.array([2, 2, 3]) # 2 NFLX, 2 TSLA, 3 BRK-B
+
+# 3. Calcular valor de mercado por posición
+position_value = prices_latest * shares
+
+# 4. Calcular valor total del portafolio
+total_portfolio_value = position_value.sum()
+
+# 5. Calcular los pesos (w)
+weights = position_value / total_portfolio_value
+
+print("Pesos del Portafolio:")
+print(weights)
+# Verificación: La suma debe ser 1.0
+print(f"Suma de pesos: {weights.sum()}")
+```
+
+-----
+
+## 7\. Retorno Esperado del Portafolio (Punto 7)
+
+Fórmula: $E(R_p) = \sum E(R_i) \cdot w_i$
+
+*Nota técnica:* Usaremos los retornos anuales calculados en el punto 4 para que el resultado sea el retorno esperado *anual* del portafolio.
+
+```python
+# Producto punto entre el vector de pesos y el vector de retornos esperados anuales
+# Asegurarse de que 'weights' y 'expected_return_annual' tengan el mismo orden de índices
+portfolio_return = np.sum(weights * expected_return_annual[weights.index])
+
+print(f"Retorno Esperado del Portafolio (Anual): {portfolio_return:.2%}")
+```
+
+-----
+
+## 8\. Matriz de Covarianzas (Punto 8)
+
+Calcularemos la matriz de varianza-covarianza anualizada. La función equivalente a `COVARIANZA.M` de Excel en Pandas es `.cov()`.
+
+*Nota:* Excel `COVARIANZA.M` es poblacional. Pandas `.cov()` por defecto es muestral ($n-1$). Para grandes conjuntos de datos la diferencia es minúscula, pero para ser estrictos con la notación científica de Python, usaremos la estándar de Pandas.
+
+```python
+# Matriz de covarianza diaria
+cov_matrix_daily = daily_returns[['NFLX', 'TSLA', 'BRK-B']].cov()
+
+# Anualización (Multiplicar por 252)
+cov_matrix_annual = cov_matrix_daily * 252
+
+print("Matriz de Covarianza Anualizada:")
+print(cov_matrix_annual)
+
+# Extracción de valores específicos solicitados
+cov_nflx_tsla = cov_matrix_annual.loc['NFLX', 'TSLA']
+cov_nflx_brk  = cov_matrix_annual.loc['NFLX', 'BRK-B']
+cov_tsla_brk  = cov_matrix_annual.loc['TSLA', 'BRK-B']
+
+print(f"\nCOV(NFLX, TSLA): {cov_nflx_tsla:.6f}")
+print(f"COV(NFLX, BRK-B): {cov_nflx_brk:.6f}")
+print(f"COV(TSLA, BRK-B): {cov_tsla_brk:.6f}")
+```
+
+-----
+
+## 9\. Cálculo del Riesgo del Portafolio (Punto 9)
+
+Aquí aplicaremos la "fórmula larga" solicitada explícitamente en la actividad para 3 activos.
+$$\sigma^2_p = \sum (w_i^2 \sigma_i^2) + \sum \sum (2 w_i w_j \sigma_{ij})$$
+
+```python
+# Asignación de variables para facilitar la lectura de la fórmula larga
+w_nflx = weights['NFLX']
+w_tsla = weights['TSLA']
+w_brk  = weights['BRK-B']
+
+var_nflx = cov_matrix_annual.loc['NFLX', 'NFLX'] # Esto es sigma^2
+var_tsla = cov_matrix_annual.loc['TSLA', 'TSLA']
+var_brk  = cov_matrix_annual.loc['BRK-B', 'BRK-B']
+
+# Fórmula explícita (Punto 9)
+# Parte 1: Varianzas ponderadas
+part_1 = (w_nflx**2 * var_nflx) + (w_tsla**2 * var_tsla) + (w_brk**2 * var_brk)
+
+# Parte 2: Covarianzas ponderadas (2 * w1 * w2 * cov12 ...)
+part_2 = (2 * cov_nflx_tsla * w_nflx * w_tsla) + \
+         (2 * cov_nflx_brk * w_nflx * w_brk) + \
+         (2 * cov_tsla_brk * w_tsla * w_brk)
+
+portfolio_variance = part_1 + part_2
+portfolio_risk = np.sqrt(portfolio_variance)
+
+print(f"Varianza del Portafolio: {portfolio_variance:.6f}")
+print(f"Riesgo (Volatilidad) del Portafolio: {portfolio_risk:.2%}")
+
+# --- BONUS: El método del Científico de Datos (Álgebra Matricial) ---
+# Esta línea hace exactamente lo mismo que toda la fórmula anterior pero en una sola operación elegante.
+# sigma_p = sqrt( w.T * Sigma * w )
+portfolio_risk_matrix = np.sqrt(weights.T @ cov_matrix_annual @ weights)
+print(f"Validación Matricial: {portfolio_risk_matrix:.2%}")
+```
+
+-----
+
+## 10\. Exportación de Resultados (Punto 10)
+
+Guardamos el DataFrame de resumen y los resultados del portafolio.
+
+```python
+# Guardar estadísticas descriptivas
+summary_stats.to_csv('analisis_riesgo_retorno_activos.csv')
+
+# Guardar resultados del portafolio en un archivo de texto o reporte simple
+with open('resultados_portafolio.txt', 'w') as f:
+    f.write(f"Retorno Esperado Portafolio: {portfolio_return:.4f}\n")
+    f.write(f"Riesgo Portafolio: {portfolio_risk:.4f}\n")
+    f.write(f"Pesos Utilizados:\n{weights.to_string()}\n")
+
+print("Archivos guardados exitosamente.")
+```
+
+### Resumen de Conceptos para tu Examen:
+
+  * **`pct_change()`**: Equivalente a $P_t/P_{t-1} - 1$.
+  * **`.cov()`**: Matriz de varianza-covarianza. Fundamental para el riesgo del portafolio.
+  * **Escalaridad**: Recuerda siempre multiplicar la matriz de covarianza por 252 antes de hacer operaciones de portafolio anual.
+  * **Operador `@`**: En Python, representa la multiplicación de matrices (Dot Product). Es la forma eficiente de calcular el riesgo: `w @ Cov @ w`.
